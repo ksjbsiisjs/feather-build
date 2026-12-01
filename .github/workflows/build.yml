@@ -1,8 +1,10 @@
-name: Build custom Feather (auto source)
+name: Build custom Feather (auto source, clean settings)
 
-# 用途：从官方 Feather 拉源码 → 打「自动导入包内软件源」补丁 → 在 macOS 上编出 IPA
+# 从官方 Feather 拉源码 → 打两处补丁 → 在 macOS 上编译
+#   补丁 1：启动时自动导入包内预置的软件源（零点击）
+#   补丁 2：去掉设置页的「捐赠 / beta 提示 / 关于 / 提交反馈 / GitHub 仓库」
 # 触发：Actions → Run workflow
-# 产物：Artifacts 里的 feather-ipa.zip（里面是 Feather.ipa）
+# 产物：Artifacts 里的 feather-ipa.zip（内含 Feather.ipa）
 
 on:
   workflow_dispatch:
@@ -33,12 +35,13 @@ jobs:
           xcodebuild -version
           sw_vers
 
-      - name: 打补丁（启动时自动导入包内软件源）
+      - name: 打补丁
         run: |
           python3 - <<'PY'
-          import io, sys
+          import io, re, sys
 
-          TARGET = "Feather/FeatherApp.swift"
+          APP = "Feather/FeatherApp.swift"
+          SET = "Feather/Views/Settings/SettingsView.swift"
           CALL_MARK = "_addDefaultSource()"
           CALL_ANCHOR = "_addDefaultCertificates()"
 
@@ -57,25 +60,46 @@ jobs:
           	}
           '''
 
-          src = io.open(TARGET, "r", encoding="utf-8").read()
-          if CALL_MARK in src:
-              print("already patched")
-              sys.exit(0)
+          # ---------- 补丁 1：自动导入软件源 ----------
+          src = io.open(APP, "r", encoding="utf-8").read()
+          if CALL_MARK not in src:
+              idx = src.find(CALL_ANCHOR)
+              if idx < 0:
+                  print("找不到 _addDefaultCertificates()", file=sys.stderr); sys.exit(2)
+              line_end = src.find("\n", idx)
+              src = src[: line_end + 1] + "\t\t" + CALL_MARK + "\n" + src[line_end + 1 :]
+              pos = src.rstrip().rfind("\n}")
+              src = src[:pos] + "\n" + FUNC + src[pos:]
+              io.open(APP, "w", encoding="utf-8").write(src)
+              print("patched: auto source")
+          else:
+              print("skip: auto source already patched")
 
-          idx = src.find(CALL_ANCHOR)
-          if idx < 0:
-              print("找不到 _addDefaultCertificates()，上游代码可能已变更", file=sys.stderr)
-              sys.exit(2)
-          line_end = src.find("\n", idx)
-          src = src[: line_end + 1] + "\t\t" + CALL_MARK + "\n" + src[line_end + 1 :]
+          # ---------- 补丁 2：清理设置页 ----------
+          s = io.open(SET, "r", encoding="utf-8").read()
+          before = s
 
-          pos = src.rstrip().rfind("\n}")
-          src = src[:pos] + "\n" + FUNC + src[pos:]
+          # 2.1 去掉捐赠 / beta 提示单元格
+          s = re.sub(r'^[ \t]*SettingsDonationCellView\(site: _donationsUrl\)[ \t]*\n',
+                     '', s, flags=re.M)
 
-          io.open(TARGET, "w", encoding="utf-8").write(src)
-          print("patched")
+          # 2.2 去掉「关于 / 提交反馈 / GitHub 仓库 / 报告错误」整块
+          s = re.sub(r'^[ \t]*_feedback\(\)[ \t]*\n', '', s, flags=re.M)
+
+          if s != before:
+              io.open(SET, "w", encoding="utf-8").write(s)
+              print("patched: settings cleaned")
+          else:
+              print("WARN: settings patch matched nothing")
+
+          # 校验
+          if "SettingsDonationCellView(site:" in s:
+              print("WARN: 捐赠单元格仍在（可能有别的写法）")
+          if re.search(r'^[ \t]*_feedback\(\)', s, flags=re.M):
+              print("WARN: _feedback() 调用仍在")
           PY
           grep -n "_addDefaultSource" Feather/FeatherApp.swift
+          grep -n "SettingsDonationCellView\|_feedback()" Feather/Views/Settings/SettingsView.swift || echo "settings cleaned ok"
 
       - name: 换品牌
         run: |
