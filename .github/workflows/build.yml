@@ -99,6 +99,57 @@ jobs:
               print("WARN: 捐赠单元格仍在（可能有别的写法）")
           if re.search(r'^[ \t]*_feedback\(\)', s, flags=re.M):
               print("WARN: _feedback() 调用仍在")
+          # ---------- 补丁 3：修复 iOS 26 本地安装（强制 http + 页面上给出可点按钮） ----------
+          CMP = "Feather/Backend/Server/ServerInstaller+Compute.swift"
+          if os.path.exists(CMP):
+              c = io.open(CMP, "r", encoding="utf-8").read()
+              before = c
+              # 3.1 强制 http，绕开自签证书不被信任的问题
+              c = c.replace('self.getServerMethod() == 1 ? "http" : "https"', '"http"')
+              # 3.1b 图标地址也改 http（manifest 里的 display-image / full-size-image）
+              c = c.replace('comps.scheme = "https"', 'comps.scheme = "http"')
+              # 3.2 页面不再跳到第三方 api.paler.in，改为本地链接 + 可见按钮（用户点击=有手势，iOS 不会拦）
+              old_html = 'window.location="\\(iTunesLinkExternal)"'
+              new_html = ('document.write(\'<body style="background:#111;color:#fff;font-family:-apple-system;'
+                          'text-align:center;padding-top:45%"><a href="' + '\\(iTunesLink)' +
+                          '" style="font-size:22px;color:#3B82F6;text-decoration:none">\\u70b9\\u8fd9\\u91cc\\u5b89\\u88c5</a></body>\')')
+              if old_html in c:
+                  c = c.replace(old_html, new_html)
+                  print("patched: html -> local link + button")
+              else:
+                  print("WARN: html redirect pattern not found")
+              if c != before:
+                  io.open(CMP, "w", encoding="utf-8").write(c)
+                  print("patched: server scheme forced to http")
+          else:
+              print("WARN: ServerInstaller+Compute.swift 不存在")
+          # 3.3 「就绪」时总是弹网页（页面里有可点按钮），避免静默 open 被系统拦掉
+          IPV = "Feather/Views/Library/Install/InstallPreviewView.swift"
+          if os.path.exists(IPV):
+              v = io.open(IPV, "r", encoding="utf-8").read()
+              old_open = "UIApplication.shared.open(URL(string: installer.iTunesLink)!)"
+              if old_open in v:
+                  v = v.replace(old_open, "_isWebviewPresenting = true")
+                  io.open(IPV, "w", encoding="utf-8").write(v)
+                  print("patched: ready -> present webview")
+              else:
+                  print("WARN: iTunesLink open pattern not found")
+          else:
+              print("WARN: InstallPreviewView.swift 不存在")
+          # 3.4 TLS 文件：彻底关掉 TLS，并把主机名固定为 127.0.0.1
+          TLSF = "Feather/Backend/Server/ServerInstaller+TLS.swift"
+          if os.path.exists(TLSF):
+              t = io.open(TLSF, "r", encoding="utf-8").read()
+              b0 = t
+              t = t.replace("if getServerMethod() != 1 {", "if false {")
+              t = t.replace("return readCommonName() ?? localhost", "return localhost")
+              if t != b0:
+                  io.open(TLSF, "w", encoding="utf-8").write(t)
+                  print("patched: TLS off + host 127.0.0.1")
+              else:
+                  print("WARN: TLS patch matched nothing")
+          else:
+              print("WARN: ServerInstaller+TLS.swift 不存在")
           PY
           grep -n "_addDefaultSource" Feather/FeatherApp.swift
           grep -n "SettingsDonationCellView\|_feedback()" Feather/Views/Settings/SettingsView.swift || echo "settings cleaned ok"
