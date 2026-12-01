@@ -1,4 +1,4 @@
-name: Build custom Feather (auto source, clean settings)
+name: Build custom Feather v2.9.0 (auto source, clean settings)
 
 # 从官方 Feather 拉源码 → 打两处补丁 → 在 macOS 上编译
 #   补丁 1：启动时自动导入包内预置的软件源（零点击）
@@ -28,6 +28,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: claration/feather
+          ref: v2.9.0
           submodules: recursive
 
       - name: 环境信息
