@@ -1,0 +1,108 @@
+name: Build custom Feather (auto source)
+
+# 用途：从官方 Feather 拉源码 → 打「自动导入包内软件源」补丁 → 在 macOS 上编出 IPA
+# 触发：Actions → Run workflow
+# 产物：Artifacts 里的 feather-ipa.zip（里面是 Feather.ipa）
+
+on:
+  workflow_dispatch:
+    inputs:
+      bundle_id:
+        description: 'Bundle ID（留空用默认）'
+        required: false
+        default: 'com.yoursign.tool'
+      display_name:
+        description: '桌面显示名'
+        required: false
+        default: '签名工具'
+
+jobs:
+  build:
+    runs-on: macos-latest
+    timeout-minutes: 60
+
+    steps:
+      - name: 拉取官方源码
+        uses: actions/checkout@v4
+        with:
+          repository: claration/feather
+          submodules: recursive
+
+      - name: 环境信息
+        run: |
+          xcodebuild -version
+          sw_vers
+
+      - name: 打补丁（启动时自动导入包内软件源）
+        run: |
+          python3 - <<'PY'
+          import io, sys
+
+          TARGET = "Feather/FeatherApp.swift"
+          CALL_MARK = "_addDefaultSource()"
+          CALL_ANCHOR = "_addDefaultCertificates()"
+
+          FUNC = '''
+          	// MARK: - 自定义：自动导入包内预置的软件源（零点击）
+          	private func _addDefaultSource() {
+          		guard
+          			UserDefaults.standard.bool(forKey: "feather.didImportDefaultSource") == false,
+          			let url = Bundle.main.url(forResource: "default-source", withExtension: "txt"),
+          			let raw = try? String(contentsOf: url, encoding: .utf8)
+          		else { return }
+          		let src = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+          		guard !src.isEmpty else { return }
+          		FR.handleSource(src) { }
+          		UserDefaults.standard.set(true, forKey: "feather.didImportDefaultSource")
+          	}
+          '''
+
+          src = io.open(TARGET, "r", encoding="utf-8").read()
+          if CALL_MARK in src:
+              print("already patched")
+              sys.exit(0)
+
+          idx = src.find(CALL_ANCHOR)
+          if idx < 0:
+              print("找不到 _addDefaultCertificates()，上游代码可能已变更", file=sys.stderr)
+              sys.exit(2)
+          line_end = src.find("\n", idx)
+          src = src[: line_end + 1] + "\t\t" + CALL_MARK + "\n" + src[line_end + 1 :]
+
+          pos = src.rstrip().rfind("\n}")
+          src = src[:pos] + "\n" + FUNC + src[pos:]
+
+          io.open(TARGET, "w", encoding="utf-8").write(src)
+          print("patched")
+          PY
+          grep -n "_addDefaultSource" Feather/FeatherApp.swift
+
+      - name: 换品牌
+        run: |
+          BID="${{ github.event.inputs.bundle_id }}"
+          NAME="${{ github.event.inputs.display_name }}"
+          [ -n "$BID" ]  || BID="com.yoursign.tool"
+          [ -n "$NAME" ] || NAME="签名工具"
+          sed -i '' "s|^FEATHER_PRODUCT_BUNDLE_IDENTIFIER=.*|FEATHER_PRODUCT_BUNDLE_IDENTIFIER=${BID}|" Feather.xcconfig
+          grep -n "FEATHER_PRODUCT_BUNDLE_IDENTIFIER" Feather.xcconfig || true
+          PLIST=$(find Feather -name "Info.plist" -maxdepth 2 | head -1)
+          if [ -n "$PLIST" ]; then
+            /usr/libexec/PlistBuddy -c "Set :CFBundleDisplayName ${NAME}" "$PLIST" 2>/dev/null \
+              || /usr/libexec/PlistBuddy -c "Add :CFBundleDisplayName string ${NAME}" "$PLIST" || true
+          fi
+
+      - name: 编译
+        run: make iphoneos
+
+      - name: 校验产物
+        run: |
+          ls -lh packages/
+          unzip -l packages/Feather.ipa | head -10
+
+      - name: 上传产物
+        uses: actions/upload-artifact@v4
+        with:
+          name: feather-ipa
+          path: packages/Feather.ipa
+          if-no-files-found: error
+          retention-days: 30
