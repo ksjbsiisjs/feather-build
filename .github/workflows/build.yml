@@ -39,7 +39,7 @@ jobs:
       - name: 打补丁
         run: |
           python3 - <<'PY'
-          import io, re, sys
+          import io, os, re, sys
 
           APP = "Feather/FeatherApp.swift"
           SET = "Feather/Views/Settings/SettingsView.swift"
