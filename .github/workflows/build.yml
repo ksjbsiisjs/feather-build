@@ -48,15 +48,16 @@ jobs:
           FUNC = '''
           	// MARK: - 自定义：自动导入包内预置的软件源（零点击）
           	private func _addDefaultSource() {
+          		// 每次启动都尝试添加：Feather 自身会判重，避免"先装工具、后上架应用"时源永远进不来
           		guard
-          			UserDefaults.standard.bool(forKey: "feather.didImportDefaultSource") == false,
           			let url = Bundle.main.url(forResource: "default-source", withExtension: "txt"),
           			let raw = try? String(contentsOf: url, encoding: .utf8)
           		else { return }
           		let src = raw.trimmingCharacters(in: .whitespacesAndNewlines)
           		guard !src.isEmpty else { return }
-          		FR.handleSource(src) { }
-          		UserDefaults.standard.set(true, forKey: "feather.didImportDefaultSource")
+          		DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+          			FR.handleSource(src) { }
+          		}
           	}
           '''
 
