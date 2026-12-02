@@ -279,7 +279,10 @@ jobs:
       - name: 换图标
         if: ${{ github.event.inputs.icon_url != '' }}
         run: |
-          curl -fsSL "${{ github.event.inputs.icon_url }}" -o /tmp/appicon.png
+          curl -fsSL "${{ github.event.inputs.icon_url }}" -o /tmp/appicon.raw
+          file /tmp/appicon.raw
+          # 统一转成真正的 PNG（源图是 jpg 时直接改名成 .png 会导致资源编译失败）
+          sips -s format png /tmp/appicon.raw --out /tmp/appicon.png >/dev/null
           file /tmp/appicon.png
           APPSET=$(find Feather -type d -name "AppIcon.appiconset" | head -1)
           echo "appiconset: $APPSET"
