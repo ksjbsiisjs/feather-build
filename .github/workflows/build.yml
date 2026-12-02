@@ -284,16 +284,16 @@ jobs:
           # 统一转成真正的 PNG（源图是 jpg 时直接改名成 .png 会导致资源编译失败）
           sips -s format png /tmp/appicon.raw --out /tmp/appicon.png >/dev/null
           file /tmp/appicon.png
-          APPSET=$(find Feather -type d -name "AppIcon.appiconset" | head -1)
+          APPSET=$(find Feather -type d -name "*.appiconset" | head -1)
           echo "appiconset: $APPSET"
-          for f in "$APPSET"/*.png; do
-            [ -e "$f" ] || continue
-            W=$(sips -g pixelWidth  "$f" | awk '/pixelWidth/{print $2}')
-            H=$(sips -g pixelHeight "$f" | awk '/pixelHeight/{print $2}')
-            [ -n "$W" ] && [ -n "$H" ] || continue
-            sips -z "$H" "$W" /tmp/appicon.png --out "$f" >/dev/null || true
-            echo "  replaced $(basename "$f") -> ${W}x${H}"
-          done
+          ls "$APPSET"
+          rm -f "$APPSET"/*.png
+          sips -c 1024 1024 /tmp/appicon.png --out /tmp/appicon_sq.png >/dev/null
+          sips -z 1024 1024 /tmp/appicon_sq.png --out "$APPSET/icon-1024.png" >/dev/null
+          printf '%s' '{"images":[{"filename":"icon-1024.png","idiom":"universal","platform":"ios","size":"1024x1024"}],"info":{"author":"xcode","version":1}}' > "$APPSET/Contents.json"
+          cat "$APPSET/Contents.json"; echo
+          ls -l "$APPSET"
+          md5sum "$APPSET/icon-1024.png"
 
       - name: 编译
         run: make iphoneos
