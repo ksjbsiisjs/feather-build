@@ -112,7 +112,7 @@ jobs:
               old_html = 'window.location="\\(iTunesLinkExternal)"'
               new_html = ('document.write(\'<body style="background:#111;color:#fff;font-family:-apple-system;'
                           'text-align:center;padding-top:45%"><a href="' + '\\(iTunesLink)' +
-                          '" style="font-size:22px;color:#3B82F6;text-decoration:none">\\u70b9\\u8fd9\\u91cc\\u5b89\\u88c5</a></body>\')')
+                          '" style="font-size:22px;color:#3B82F6;text-decoration:none">点这里安装</a></body>\')')
               if old_html in c:
                   c = c.replace(old_html, new_html)
                   print("patched: html -> local link + button")
