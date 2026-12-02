@@ -109,10 +109,11 @@ jobs:
               # 3.1b 图标地址也改 http（manifest 里的 display-image / full-size-image）
               c = c.replace('comps.scheme = "https"', 'comps.scheme = "http"')
               # 3.2 页面不再跳到第三方 api.paler.in，改为本地链接 + 可见按钮（用户点击=有手势，iOS 不会拦）
-              old_html = 'window.location="\\(iTunesLinkExternal)"'
-              new_html = ('document.write(\'<body style="background:#111;color:#fff;font-family:-apple-system;'
-                          'text-align:center;padding-top:45%"><a href="' + '\\(iTunesLink)' +
-                          '" style="font-size:22px;color:#3B82F6;text-decoration:none">点这里安装</a></body>\')')
+              # 3.2 页面：不再跳第三方，改为本地链接 + 可点按钮（ASCII 文案避免编码问题）
+              old_html = '<script type="text/javascript">window.location="\\(iTunesLinkExternal)"</script>'
+              new_html = ('<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
+                          '<body style="background:#111;color:#fff;font-family:-apple-system;text-align:center;padding-top:45%">'
+                          '<a href="\\(iTunesLink)" style="font-size:24px;color:#3B82F6;text-decoration:none">INSTALL</a></body>')
               if old_html in c:
                   c = c.replace(old_html, new_html)
                   print("patched: html -> local link + button")
