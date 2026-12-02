@@ -167,6 +167,9 @@ jobs:
           if [ -n "$PLIST" ]; then
             /usr/libexec/PlistBuddy -c "Set :CFBundleDisplayName ${NAME}" "$PLIST" 2>/dev/null \
               || /usr/libexec/PlistBuddy -c "Add :CFBundleDisplayName string ${NAME}" "$PLIST" || true
+            /usr/libexec/PlistBuddy -c "Add :UIBackgroundModes array" "$PLIST" 2>/dev/null || true
+            /usr/libexec/PlistBuddy -c "Add :UIBackgroundModes:0 string audio" "$PLIST" 2>/dev/null || true
+            echo "UIBackgroundModes:"; /usr/libexec/PlistBuddy -c "Print :UIBackgroundModes" "$PLIST" || true
           fi
 
       - name: 编译
