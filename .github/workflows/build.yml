@@ -18,6 +18,10 @@ on:
         description: '桌面显示名'
         required: false
         default: '签名工具'
+      icon_url:
+        description: '图标 PNG 直链（1024x1024，留空用原图标）'
+        required: false
+        default: ''
 
 jobs:
   build:
@@ -200,6 +204,52 @@ jobs:
                   print("skip: upload patch")
           else:
               print("WARN: InstallPreviewView.swift 不存在")
+          # ---------- 补丁5：界面文案中文化 ----------
+          PILL = "Feather/Views/Common/FRExpirationPillView.swift"
+          CELL = "Feather/Views/Library/LibraryCellView.swift"
+          SVM  = "Feather/Backend/Observable/InstallerStatusViewModel.swift"
+
+          # 5.1 药丸：不再显示剩余天数，改为显示「安装」
+          if os.path.exists(PILL):
+              p = io.open(PILL, "r", encoding="utf-8").read()
+              b5 = p
+              p = p.replace(": expiration?.formatted ?? title", ': title')
+              p = p.replace('.localized("Revoked")', '"已失效"')
+              if p != b5:
+                  io.open(PILL, "w", encoding="utf-8").write(p)
+                  print("patched: pill -> title only")
+              else:
+                  print("WARN: pill pattern not found")
+
+          # 5.2 列表里的按钮文案中文化
+          if os.path.exists(CELL):
+              lc = io.open(CELL, "r", encoding="utf-8").read()
+              b6 = lc
+              lc = lc.replace('.localized("Install")', '"安装"')
+              lc = lc.replace('.localized("Sign")', '"签名"')
+              lc = lc.replace('.localized("Delete")', '"删除"')
+              lc = lc.replace('.localized("Get Info")', '"应用信息"')
+              lc = lc.replace('.localized("Export")', '"导出 IPA"')
+              lc = lc.replace('.localized("Re-sign")', '"重新签名"')
+              lc = lc.replace('.localized("Open")', '"打开应用"')
+              if lc != b6:
+                  io.open(CELL, "w", encoding="utf-8").write(lc)
+                  print("patched: cell labels -> zh")
+
+          # 5.3 安装状态文案
+          if os.path.exists(SVM):
+              v2 = io.open(SVM, "r", encoding="utf-8").read()
+              b7 = v2
+              v2 = v2.replace('.localized("Packaging")', '"正在打包，请稍候"')
+              v2 = v2.replace('.localized("Ready")', '"准备安装"')
+              v2 = v2.replace('.localized("Sending Manifest")', '"正在准备安装信息"')
+              v2 = v2.replace('.localized("Sending Payload")', '"正在下载文件，请不要离开"')
+              v2 = v2.replace('.localized("Installing")', '"正在安装，请不要离开"')
+              v2 = v2.replace('.localized("Completed")', '"安装完成"')
+              v2 = v2.replace('.localized("Error")', '"安装失败"')
+              if v2 != b7:
+                  io.open(SVM, "w", encoding="utf-8").write(v2)
+                  print("patched: status labels -> zh")
           PY
           echo "--- 自检 ---"
           grep -n "_addDefaultSource" Feather/FeatherApp.swift || true
@@ -225,6 +275,22 @@ jobs:
             /usr/libexec/PlistBuddy -c "Print :CFBundleDisplayName" "$PLIST" || true
             /usr/libexec/PlistBuddy -c "Print :UIBackgroundModes" "$PLIST" || true
           fi
+
+      - name: 换图标
+        if: ${{ github.event.inputs.icon_url != '' }}
+        run: |
+          curl -fsSL "${{ github.event.inputs.icon_url }}" -o /tmp/appicon.png
+          file /tmp/appicon.png
+          APPSET=$(find Feather -type d -name "AppIcon.appiconset" | head -1)
+          echo "appiconset: $APPSET"
+          for f in "$APPSET"/*.png; do
+            [ -e "$f" ] || continue
+            W=$(sips -g pixelWidth  "$f" | awk '/pixelWidth/{print $2}')
+            H=$(sips -g pixelHeight "$f" | awk '/pixelHeight/{print $2}')
+            [ -n "$W" ] && [ -n "$H" ] || continue
+            sips -z "$H" "$W" /tmp/appicon.png --out "$f" >/dev/null || true
+            echo "  replaced $(basename "$f") -> ${W}x${H}"
+          done
 
       - name: 编译
         run: make iphoneos
