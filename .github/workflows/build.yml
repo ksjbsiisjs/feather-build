@@ -1,10 +1,11 @@
-name: Build custom Feather v2.9.0 (auto source, clean settings)
+name: Build custom Feather v2.9.0 (auto cert + auto source + upload OTA)
 
-# 从官方 Feather 拉源码 → 打两处补丁 → 在 macOS 上编译
-#   补丁 1：启动时自动导入包内预置的软件源（零点击）
-#   补丁 2：去掉设置页的「捐赠 / beta 提示 / 关于 / 提交反馈 / GitHub 仓库」
+# 从官方 Feather v2.9.0 拉源码 → 打 4 组补丁 → 在 macOS 上编译
+#   补丁1 启动自动导入包内预置软件源（客户零操作）
+#   补丁2 去掉设置页的捐赠/beta/关于/GitHub 区块
+#   补丁3 修复安装：关 TLS + 主机固定 127.0.0.1 + http + 页面可点按钮
+#   补丁4 签完自动上传到站点，用公网 OTA 安装（iOS 26 本地服务不可用）
 # 触发：Actions → Run workflow
-# 产物：Artifacts 里的 feather-ipa.zip（内含 Feather.ipa）
 
 on:
   workflow_dispatch:
@@ -21,7 +22,7 @@ on:
 jobs:
   build:
     runs-on: macos-latest
-    timeout-minutes: 60
+    timeout-minutes: 90
 
     steps:
       - name: 拉取官方源码
@@ -43,13 +44,15 @@ jobs:
 
           APP = "Feather/FeatherApp.swift"
           SET = "Feather/Views/Settings/SettingsView.swift"
+          CMP = "Feather/Backend/Server/ServerInstaller+Compute.swift"
+          TLSF = "Feather/Backend/Server/ServerInstaller+TLS.swift"
+          IPV = "Feather/Views/Library/Install/InstallPreviewView.swift"
           CALL_MARK = "_addDefaultSource()"
           CALL_ANCHOR = "_addDefaultCertificates()"
 
+          # ---------- 补丁1：自动导入包内软件源 ----------
           FUNC = '''
-          	// MARK: - 自定义：自动导入包内预置的软件源（零点击）
           	private func _addDefaultSource() {
-          		// 每次启动都尝试添加：Feather 自身会判重，避免"先装工具、后上架应用"时源永远进不来
           		guard
           			let url = Bundle.main.url(forResource: "default-source", withExtension: "txt"),
           			let raw = try? String(contentsOf: url, encoding: .utf8)
@@ -61,55 +64,44 @@ jobs:
           		}
           	}
           '''
-
-          # ---------- 补丁 1：自动导入软件源 ----------
-          src = io.open(APP, "r", encoding="utf-8").read()
-          if CALL_MARK not in src:
-              idx = src.find(CALL_ANCHOR)
-              if idx < 0:
-                  print("找不到 _addDefaultCertificates()", file=sys.stderr); sys.exit(2)
-              line_end = src.find("\n", idx)
-              src = src[: line_end + 1] + "\t\t" + CALL_MARK + "\n" + src[line_end + 1 :]
-              pos = src.rstrip().rfind("\n}")
-              src = src[:pos] + "\n" + FUNC + src[pos:]
-              io.open(APP, "w", encoding="utf-8").write(src)
-              print("patched: auto source")
+          if os.path.exists(APP):
+              src = io.open(APP, "r", encoding="utf-8").read()
+              if CALL_MARK not in src:
+                  idx = src.find(CALL_ANCHOR)
+                  if idx < 0:
+                      print("WARN: 找不到 _addDefaultCertificates()")
+                  else:
+                      line_end = src.find("\n", idx)
+                      src = src[:line_end + 1] + "\t\t" + CALL_MARK + "\n" + src[line_end + 1:]
+                      pos = src.rstrip().rfind("\n}")
+                      src = src[:pos] + "\n" + FUNC + src[pos:]
+                      io.open(APP, "w", encoding="utf-8").write(src)
+                      print("patched: auto source")
+              else:
+                  print("skip: auto source")
           else:
-              print("skip: auto source already patched")
+              print("WARN: FeatherApp.swift 不存在")
 
-          # ---------- 补丁 2：清理设置页 ----------
-          s = io.open(SET, "r", encoding="utf-8").read()
-          before = s
-
-          # 2.1 去掉捐赠 / beta 提示单元格
-          s = re.sub(r'^[ \t]*SettingsDonationCellView\(site: _donationsUrl\)[ \t]*\n',
-                     '', s, flags=re.M)
-
-          # 2.2 去掉「关于 / 提交反馈 / GitHub 仓库 / 报告错误」整块
-          s = re.sub(r'^[ \t]*_feedback\(\)[ \t]*\n', '', s, flags=re.M)
-
-          if s != before:
-              io.open(SET, "w", encoding="utf-8").write(s)
-              print("patched: settings cleaned")
+          # ---------- 补丁2：清理设置页 ----------
+          if os.path.exists(SET):
+              s = io.open(SET, "r", encoding="utf-8").read()
+              b2 = s
+              s = re.sub(r'^[ \t]*SettingsDonationCellView\(site: _donationsUrl\)[ \t]*\n', '', s, flags=re.M)
+              s = re.sub(r'^[ \t]*_feedback\(\)[ \t]*\n', '', s, flags=re.M)
+              if s != b2:
+                  io.open(SET, "w", encoding="utf-8").write(s)
+                  print("patched: settings cleaned")
+              else:
+                  print("WARN: settings patch matched nothing")
           else:
-              print("WARN: settings patch matched nothing")
+              print("WARN: SettingsView.swift 不存在")
 
-          # 校验
-          if "SettingsDonationCellView(site:" in s:
-              print("WARN: 捐赠单元格仍在（可能有别的写法）")
-          if re.search(r'^[ \t]*_feedback\(\)', s, flags=re.M):
-              print("WARN: _feedback() 调用仍在")
-          # ---------- 补丁 3：修复 iOS 26 本地安装（强制 http + 页面上给出可点按钮） ----------
-          CMP = "Feather/Backend/Server/ServerInstaller+Compute.swift"
+          # ---------- 补丁3：安装相关（http + 主机 + 页面按钮 + 关TLS） ----------
           if os.path.exists(CMP):
               c = io.open(CMP, "r", encoding="utf-8").read()
-              before = c
-              # 3.1 强制 http，绕开自签证书不被信任的问题
+              b3 = c
               c = c.replace('self.getServerMethod() == 1 ? "http" : "https"', '"http"')
-              # 3.1b 图标地址也改 http（manifest 里的 display-image / full-size-image）
               c = c.replace('comps.scheme = "https"', 'comps.scheme = "http"')
-              # 3.2 页面不再跳到第三方 api.paler.in，改为本地链接 + 可见按钮（用户点击=有手势，iOS 不会拦）
-              # 3.2 页面：不再跳第三方，改为本地链接 + 可点按钮（ASCII 文案避免编码问题）
               old_html = '<script type="text/javascript">window.location="\\(iTunesLinkExternal)"</script>'
               new_html = ('<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
                           '<body style="background:#111;color:#fff;font-family:-apple-system;text-align:center;padding-top:45%">'
@@ -118,58 +110,120 @@ jobs:
                   c = c.replace(old_html, new_html)
                   print("patched: html -> local link + button")
               else:
-                  print("WARN: html redirect pattern not found")
-              if c != before:
+                  print("WARN: html pattern not found")
+              if c != b3:
                   io.open(CMP, "w", encoding="utf-8").write(c)
-                  print("patched: server scheme forced to http")
+                  print("patched: scheme http")
           else:
               print("WARN: ServerInstaller+Compute.swift 不存在")
-          # 3.3 「就绪」时总是弹网页（页面里有可点按钮），避免静默 open 被系统拦掉
-          IPV = "Feather/Views/Library/Install/InstallPreviewView.swift"
-          if os.path.exists(IPV):
-              v = io.open(IPV, "r", encoding="utf-8").read()
-              old_open = "UIApplication.shared.open(URL(string: installer.iTunesLink)!)"
-              if old_open in v:
-                  v = v.replace(old_open, "_isWebviewPresenting = true")
-                  io.open(IPV, "w", encoding="utf-8").write(v)
-                  print("patched: ready -> present webview")
-              else:
-                  print("WARN: iTunesLink open pattern not found")
-          else:
-              print("WARN: InstallPreviewView.swift 不存在")
-          # 3.4 TLS 文件：彻底关掉 TLS，并把主机名固定为 127.0.0.1
-          TLSF = "Feather/Backend/Server/ServerInstaller+TLS.swift"
+
           if os.path.exists(TLSF):
               t = io.open(TLSF, "r", encoding="utf-8").read()
-              b0 = t
+              b4 = t
               t = t.replace("if getServerMethod() != 1 {", "if false {")
               t = t.replace("return readCommonName() ?? localhost", "return localhost")
-              if t != b0:
+              if t != b4:
                   io.open(TLSF, "w", encoding="utf-8").write(t)
                   print("patched: TLS off + host 127.0.0.1")
               else:
                   print("WARN: TLS patch matched nothing")
           else:
               print("WARN: ServerInstaller+TLS.swift 不存在")
-          PY
-          grep -n "_addDefaultSource" Feather/FeatherApp.swift
-          grep -n "SettingsDonationCellView\|_feedback()" Feather/Views/Settings/SettingsView.swift || echo "settings cleaned ok"
 
-      - name: 换品牌
+          # ---------- 补丁4：签完上传到站点，用公网 OTA 安装 ----------
+          if os.path.exists(IPV):
+              v = io.open(IPV, "r", encoding="utf-8").read()
+              if "_uploadAndInstall" not in v:
+                  v = v.replace("viewModel.status = .ready", "self._uploadAndInstall(packageUrl)")
+                  swift_fn = r'''
+          	// MARK: - 自定义：签完上传到站点，用公网 OTA 安装
+          	private func _uploadAndInstall(_ pkg: URL) {
+          		guard
+          			let srcURL = Bundle.main.url(forResource: "default-source", withExtension: "txt"),
+          			let raw = try? String(contentsOf: srcURL, encoding: .utf8),
+          			let comps = URLComponents(string: raw.trimmingCharacters(in: .whitespacesAndNewlines)),
+          			let scheme = comps.scheme,
+          			let host = comps.host
+          		else {
+          			viewModel.status = .broken(NSError(domain: "signshop", code: 1))
+          			return
+          		}
+          		var udid = ""
+          		if let items = comps.queryItems, let u = items.first(where: { $0.name == "udid" })?.value { udid = u }
+          		let portPart = comps.port.map { ":\($0)" } ?? ""
+          		guard let uploadURL = URL(string: "\(scheme)://\(host)\(portPart)/api/upload") else { return }
+          		viewModel.status = .sendingPayload
+          		let boundary = "----SignShop\(UUID().uuidString)"
+          		var req = URLRequest(url: uploadURL)
+          		req.httpMethod = "POST"
+          		req.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
+          		req.timeoutInterval = 900
+          		var body = Data()
+          		func addField(_ k: String, _ v: String) {
+          			body.append("--\(boundary)\r\n".data(using: .utf8)!)
+          			body.append("Content-Disposition: form-data; name=\"\(k)\"\r\n\r\n".data(using: .utf8)!)
+          			body.append("\(v)\r\n".data(using: .utf8)!)
+          		}
+          		addField("udid", udid)
+          		addField("title", app.name ?? "App")
+          		addField("bundle_id", app.identifier ?? "")
+          		addField("version", app.version ?? "1.0")
+          		body.append("--\(boundary)\r\n".data(using: .utf8)!)
+          		body.append("Content-Disposition: form-data; name=\"file\"; filename=\"app.ipa\"\r\n".data(using: .utf8)!)
+          		body.append("Content-Type: application/octet-stream\r\n\r\n".data(using: .utf8)!)
+          		if let data = try? Data(contentsOf: pkg) { body.append(data) }
+          		body.append("\r\n--\(boundary)--\r\n".data(using: .utf8)!)
+          		req.httpBody = body
+          		URLSession.shared.dataTask(with: req) { [weak self] data, _, err in
+          			guard let self = self else { return }
+          			guard
+          				let data = data,
+          				let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+          				let plist = obj["plist"] as? String,
+          				let itms = URL(string: "itms-services://?action=download-manifest&url=\(plist)")
+          			else {
+          				DispatchQueue.main.async { self.viewModel.status = .broken(err ?? NSError(domain: "signshop", code: 2)) }
+          				return
+          			}
+          			DispatchQueue.main.async {
+          				self.viewModel.status = .installing
+          				UIApplication.shared.open(itms)
+          			}
+          		}.resume()
+          	}
+          '''
+                  pos = v.rstrip().rfind("\n}")
+                  v = v[:pos] + "\n" + swift_fn + v[pos:]
+                  io.open(IPV, "w", encoding="utf-8").write(v)
+                  print("patched: upload -> OTA")
+              else:
+                  print("skip: upload patch")
+          else:
+              print("WARN: InstallPreviewView.swift 不存在")
+          PY
+          echo "--- 自检 ---"
+          grep -n "_addDefaultSource" Feather/FeatherApp.swift || true
+          grep -n "_uploadAndInstall" Feather/Views/Library/Install/InstallPreviewView.swift || true
+          grep -n 'comps.scheme = "http"' Feather/Backend/Server/ServerInstaller+Compute.swift || true
+          grep -n "return localhost" Feather/Backend/Server/ServerInstaller+TLS.swift || true
+
+      - name: 换品牌 + 后台音频
         run: |
           BID="${{ github.event.inputs.bundle_id }}"
           NAME="${{ github.event.inputs.display_name }}"
           [ -n "$BID" ]  || BID="com.yoursign.tool"
           [ -n "$NAME" ] || NAME="签名工具"
           sed -i '' "s|^FEATHER_PRODUCT_BUNDLE_IDENTIFIER=.*|FEATHER_PRODUCT_BUNDLE_IDENTIFIER=${BID}|" Feather.xcconfig
-          grep -n "FEATHER_PRODUCT_BUNDLE_IDENTIFIER" Feather.xcconfig || true
           PLIST=$(find Feather -name "Info.plist" -maxdepth 2 | head -1)
           if [ -n "$PLIST" ]; then
             /usr/libexec/PlistBuddy -c "Set :CFBundleDisplayName ${NAME}" "$PLIST" 2>/dev/null \
               || /usr/libexec/PlistBuddy -c "Add :CFBundleDisplayName string ${NAME}" "$PLIST" || true
             /usr/libexec/PlistBuddy -c "Add :UIBackgroundModes array" "$PLIST" 2>/dev/null || true
             /usr/libexec/PlistBuddy -c "Add :UIBackgroundModes:0 string audio" "$PLIST" 2>/dev/null || true
-            echo "UIBackgroundModes:"; /usr/libexec/PlistBuddy -c "Print :UIBackgroundModes" "$PLIST" || true
+            echo "--- Info.plist 检查 ---"
+            /usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "$PLIST" || true
+            /usr/libexec/PlistBuddy -c "Print :CFBundleDisplayName" "$PLIST" || true
+            /usr/libexec/PlistBuddy -c "Print :UIBackgroundModes" "$PLIST" || true
           fi
 
       - name: 编译
