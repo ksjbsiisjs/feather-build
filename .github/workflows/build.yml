@@ -297,6 +297,35 @@ jobs:
 
       - name: 编译
         run: make iphoneos
+      - name: 换图标（构建后强制替换）
+        if: ${{ github.event.inputs.icon_url != '' }}
+        run: |
+          set -e
+          cd packages
+          rm -rf _iconfix && mkdir _iconfix && cd _iconfix
+          unzip -q ../Feather.ipa
+          APP=$(ls -d Payload/*.app | head -1)
+          echo "APP=$APP"
+          SRC=/tmp/appicon_sq.png
+          [ -f "$SRC" ] || SRC=/tmp/appicon.png
+          sips -z 120 120 "$SRC" --out "$APP/AppIcon60x60@2x.png" >/dev/null
+          sips -z 180 180 "$SRC" --out "$APP/AppIcon60x60@3x.png" >/dev/null
+          sips -z 152 152 "$SRC" --out "$APP/AppIcon76x76@2x~ipad.png" >/dev/null
+          sips -z 76  76  "$SRC" --out "$APP/AppIcon76x76~ipad.png"  >/dev/null
+          sips -z 40  40  "$SRC" --out "$APP/AppIcon40x40@2x.png"    >/dev/null
+          sips -z 60  60  "$SRC" --out "$APP/AppIcon60x60@2x~ipad.png" >/dev/null
+          # 去掉 catalog 图标声明和备用图标，强制 iOS 用散装 PNG
+          /usr/libexec/PlistBuddy -c "Delete :CFBundleIcons:CFBundlePrimaryIcon:CFBundleIconName" "$APP/Info.plist" 2>/dev/null || true
+          /usr/libexec/PlistBuddy -c "Delete :CFBundleAlternateIcons" "$APP/Info.plist" 2>/dev/null || true
+          /usr/libexec/PlistBuddy -c "Delete :CFBundleIcons:CFBundleAlternateIcons" "$APP/Info.plist" 2>/dev/null || true
+          echo "--- 图标文件 ---"; ls -l "$APP"/AppIcon*.png
+          echo "--- Info.plist ---"
+          /usr/libexec/PlistBuddy -c "Print :CFBundleIcons" "$APP/Info.plist" 2>/dev/null || echo "(no CFBundleIcons)"
+          rm -f ../Feather.ipa
+          zip -qry ../Feather.ipa Payload
+          cd ..
+          ls -lh Feather.ipa
+
 
       - name: 校验产物
         run: |
